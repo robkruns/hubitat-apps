@@ -25,9 +25,6 @@ definition(
 @groovy.transform.Field static final String DEFAULT_TIME_LABEL = "10:00 PM"
 @groovy.transform.Field static final String DEFAULT_CRON = "0 0 22 * * ?"  // 10:00 PM daily
 @groovy.transform.Field static final Integer DEBUG_LOG_SECONDS = 1800     // 30 minutes
-// Pushover rejects messages over 1,024 characters, so longer messages are
-// truncated with "…and N more".
-@groovy.transform.Field static final Integer MAX_NOTIFICATION_LENGTH = 1024
 @groovy.transform.Field static final Map DAYS = [
     "SUN": "Sunday", "MON": "Monday", "TUE": "Tuesday", "WED": "Wednesday",
     "THU": "Thursday", "FRI": "Friday", "SAT": "Saturday"
@@ -165,9 +162,9 @@ private void runCheck() {
         message = "Devices Left On Alert: no devices selected."
     } else if (onNames || unknownNames) {
         List sections = []
-        if (onNames) sections << [prefix: "Still on at ${timeLabel} (${onNames.size()}): ".toString(), names: onNames]
-        if (unknownNames) sections << [prefix: "Status unknown (${unknownNames.size()}): ".toString(), names: unknownNames]
-        message = truncateMessage(sections, MAX_NOTIFICATION_LENGTH)
+        if (onNames) sections << renderList("Still on at ${timeLabel} (${onNames.size()}):", onNames)
+        if (unknownNames) sections << renderList("Status unknown (${unknownNames.size()}):", unknownNames)
+        message = sections.join("\n\n")
     } else {
         message = "All checked devices (${switchDevices.size()}) are off at ${timeLabel}."
     }
@@ -204,30 +201,9 @@ private Map findDeviceStates() {
     return [on: on.sort(), unknown: unknown.sort()]
 }
 
-// One line per section ("prefix" + comma-separated names). If the result is
-// longer than maxLength, drop names from the end and add "…and N more".
-private String truncateMessage(List sections, Integer maxLength) {
-    String full = renderSections(sections, null)
-    if (full.length() <= maxLength) return full
-    int total = sections.sum { it.names.size() } as int
-    for (int shown = total - 1; shown >= 0; shown--) {
-        String text = renderSections(sections, shown) + " …and ${total - shown} more"
-        if (text.length() <= maxLength) return text
-    }
-    return full.take(maxLength)
-}
-
-// Render sections, listing at most maxNames names in total (null = all).
-// A section whose names are all cut is left out.
-private String renderSections(List sections, Integer maxNames) {
-    int remaining = (maxNames == null) ? (sections.sum { it.names.size() } as int) : maxNames
-    List lines = []
-    sections.each { s ->
-        List shown = s.names.take(Math.min(remaining, s.names.size()))
-        remaining -= shown.size()
-        if (shown || maxNames == null) lines << (s.prefix + shown.join(", "))
-    }
-    return lines.join("\n")
+// A heading followed by one "- name" line per device.
+private String renderList(String heading, List names) {
+    return ([heading] + names.collect { "- ${it}".toString() }).join("\n")
 }
 
 private void sendNotification(String message) {

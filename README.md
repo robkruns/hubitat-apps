@@ -5,7 +5,9 @@ A [Hubitat Elevation](https://hubitat.com) app that checks the switches, lights 
 Example alert:
 
 ```
-Still on at 10:00 PM (2): Garage Outlet, Kitchen Light
+Still on at 10:00 PM (2):
+- Garage Outlet
+- Kitchen Light
 ```
 
 The app only reads each device's `switch` attribute. It never turns anything off.
@@ -20,7 +22,7 @@ Hubitat has no built-in email. The app sends its alert to any **notification dev
 2. Create a virtual device that uses that driver and enter your email settings and address.
 3. Test it from the device page (**Device Notification** command) and confirm the email arrives.
 
-Any other notification device (Hubitat mobile app, Pushover, etc.) also works, and you can pick more than one.
+Any other notification device (Hubitat mobile app, Pushover, etc.) also works, and you can pick more than one. Some services limit message length (Pushover allows 1,024 characters), so a very long list may be cut off there.
 
 ## Install
 
@@ -43,7 +45,7 @@ You can install the app more than once, e.g. one instance for lights at 11 PM an
 | Run check now | Runs the check immediately and sends the alert if anything is on. |
 | Enable debug logging | Logs each device's state. Turns itself off after 30 minutes. |
 
-The page shows the result of the last check. Messages longer than 1,024 characters (the Pushover limit) end with "…and N more".
+The page shows the result of the last check.
 
 ## Troubleshooting
 
