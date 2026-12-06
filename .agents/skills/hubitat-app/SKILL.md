@@ -9,7 +9,7 @@ description: Conventions for writing Hubitat Elevation user apps in Groovy for t
 - Hubitat apps are Groovy and run in Hubitat's sandbox: no external
   libraries, no file access, no Thread.sleep. Use only Hubitat's built-in
   methods.
-- Structure every app with definition() (name, namespace "rkaloustian",
+- Structure every app with definition() (name, namespace "robkruns",
   author, description, category), preferences with a single page,
   installed(), updated(), initialize().
 - In updated(): unsubscribe() and unschedule(), then initialize().
