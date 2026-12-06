@@ -162,11 +162,16 @@ private void runCheck() {
         message = "Devices Left On Alert: no devices selected."
     } else if (onNames || unknownNames) {
         List sections = []
-        if (onNames) sections << renderList("Still on at ${timeLabel} (${onNames.size()}):", onNames)
-        if (unknownNames) sections << renderList("Status unknown (${unknownNames.size()}):", unknownNames)
+        if (onNames) {
+            sections << renderList("${countPhrase(onNames.size(), true)} still on at ${timeLabel}:", onNames)
+        }
+        if (unknownNames) {
+            sections << renderList("Couldn't tell whether ${countPhrase(unknownNames.size(), false)} on or off:", unknownNames)
+        }
         message = sections.join("\n\n")
     } else {
-        message = "All checked devices (${switchDevices.size()}) are off at ${timeLabel}."
+        int count = switchDevices.size()
+        message = (count == 1) ? "The checked device was off at ${timeLabel}." : "All ${count} checked devices were off at ${timeLabel}."
     }
 
     state.lastReport = message
@@ -201,7 +206,13 @@ private Map findDeviceStates() {
     return [on: on.sort(), unknown: unknown.sort()]
 }
 
-// A heading followed by one "- name" line per device.
+// "This device was" / "These 3 devices were" (lowercase when not capitalized).
+private String countPhrase(int n, boolean capitalized) {
+    String phrase = (n == 1) ? "this device was" : "these ${n} devices were"
+    return capitalized ? phrase.substring(0, 1).toUpperCase() + phrase.substring(1) : phrase
+}
+
+// A sentence followed by one "- name" line per device.
 private String renderList(String heading, List names) {
     return ([heading] + names.collect { "- ${it}".toString() }).join("\n")
 }

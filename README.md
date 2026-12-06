@@ -5,14 +5,14 @@ A [Hubitat Elevation](https://hubitat.com) app that checks the switches, lights 
 Example alert:
 
 ```
-Still on at 10:00 PM (2):
+These 2 devices were still on at 10:00 PM:
 - Garage Outlet
 - Kitchen Light
 ```
 
 The app only reads each device's `switch` attribute. It never turns anything off.
 
-Devices whose on/off state can't be read are listed under "Status unknown" and also trigger the alert, so a broken device is never reported as off.
+Devices whose on/off state can't be read are listed separately ("Couldn't tell whether this device was on or off") and also trigger the alert, so a broken device is never reported as off.
 
 ## Requirements: an email notification device
 
