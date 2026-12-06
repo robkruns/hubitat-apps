@@ -27,6 +27,9 @@ definition(
 @groovy.transform.Field static final Integer DEFAULT_INACTIVITY_HOURS = 24
 @groovy.transform.Field static final String DEFAULT_CRON = "0 0 8 * * ?"   // 8:00 AM daily
 @groovy.transform.Field static final Integer DEBUG_LOG_SECONDS = 1800      // 30 minutes
+// Longest notification we send. Pushover rejects messages over 1,024
+// characters, so longer reports are truncated with "…and N more".
+@groovy.transform.Field static final Integer MAX_NOTIFICATION_LENGTH = 1024
 
 preferences {
     page(name: "mainPage")
@@ -154,7 +157,8 @@ private void runCheck() {
     List inactive = findInactive(hours)                // [[name, lastSeen]]
 
     boolean hasProblem = lowBattery || unknownBattery || inactive
-    String message = buildMessage(lowBattery, unknownBattery, inactive, hours)
+    List sections = buildSections(lowBattery, unknownBattery, inactive, hours)
+    String message = renderReport(sections)
 
     // Save the report so the app page can show it.
     state.lastReport = message
@@ -162,7 +166,7 @@ private void runCheck() {
     log.info "Device Health Monitor report: ${message}"
 
     if (hasProblem || onlyNotifyOnProblem == false) {
-        sendReport(message)
+        sendReport(truncateReport(sections, MAX_NOTIFICATION_LENGTH))
     } else {
         logDebug "No problems found; not sending a notification"
     }
@@ -232,30 +236,59 @@ private Date lastActivity(dev) {
     }
 }
 
-// Build the single summary message, e.g.
+// Group the problems into report sections: [title, items], where each item
+// is one device's text. Empty sections are left out.
+private List buildSections(List lowBattery, List unknownBattery, List inactive, Integer hours) {
+    List sections = []
+    if (lowBattery) {
+        sections << [title: "Low battery",
+                     items: lowBattery.collect { "${it.name} ${it.level.stripTrailingZeros().toPlainString()}%".toString() }]
+    }
+    if (unknownBattery) {
+        sections << [title: "Battery unknown", items: unknownBattery]
+    }
+    if (inactive) {
+        sections << [title: "No activity in ${hours}h".toString(),
+                     items: inactive.collect {
+                         "${it.name} - last seen ${it.lastSeen ? formatDate(it.lastSeen) : 'never'}".toString()
+                     }]
+    }
+    return sections
+}
+
+// Render the single summary message, e.g.
+//   Device Health Monitor
 //   Low battery (2): Front Door 12%, Back Door 18%
 //   Battery unknown (1): Garage Sensor
 //   No activity in 24h (1): Porch Motion - last seen Dec 3, 2026 7:15 PM
-private String buildMessage(List lowBattery, List unknownBattery, List inactive, Integer hours) {
-    List lines = []
-    if (lowBattery) {
-        String items = lowBattery.collect { "${it.name} ${it.level.stripTrailingZeros().toPlainString()}%" }.join(", ")
-        lines << "Low battery (${lowBattery.size()}): ${items}"
-    }
-    if (unknownBattery) {
-        lines << "Battery unknown (${unknownBattery.size()}): ${unknownBattery.join(', ')}"
-    }
-    if (inactive) {
-        String items = inactive.collect {
-            "${it.name} - last seen ${it.lastSeen ? formatDate(it.lastSeen) : 'never'}"
-        }.join(", ")
-        lines << "No activity in ${hours}h (${inactive.size()}): ${items}"
-    }
-    if (!lines) {
+// If maxItems is given, only the first maxItems device entries are listed
+// (section counts still show the full totals).
+private String renderReport(List sections, Integer maxItems = null) {
+    if (!sections) {
         if (!batteryDevices && !activityDevices) return "Device Health Monitor: no devices selected."
         return "Device Health Monitor: all devices OK."
     }
-    return "Device Health Monitor\n" + lines.join("\n")
+    List lines = ["Device Health Monitor"]
+    int remaining = (maxItems == null) ? (sections.sum { it.items.size() } as int) : maxItems
+    sections.each { s ->
+        List shown = s.items.take(Math.min(remaining, s.items.size()))
+        remaining -= shown.size()
+        if (shown) lines << "${s.title} (${s.items.size()}): ${shown.join(', ')}".toString()
+    }
+    return lines.join("\n")
+}
+
+// Render the report so it fits in maxLength characters. If the full report
+// is too long, drop device entries from the end and add "…and N more".
+private String truncateReport(List sections, Integer maxLength) {
+    String full = renderReport(sections)
+    if (full.length() <= maxLength) return full
+    int total = sections.sum { it.items.size() } as int
+    for (int shown = total - 1; shown >= 0; shown--) {
+        String text = renderReport(sections, shown) + "\n…and ${total - shown} more"
+        if (text.length() <= maxLength) return text
+    }
+    return full.take(maxLength)
 }
 
 // Send the message to every selected notification device.
