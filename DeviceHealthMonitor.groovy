@@ -41,29 +41,31 @@ preferences {
 
 // A dynamic page is rebuilt every time it is opened, so the latest report
 // shown below is always current (including right after "Run check now").
+// Inputs the check reads use submitOnChange so a change is saved right away
+// and "Run check now" uses what is on screen without clicking Done first.
 def mainPage() {
     dynamicPage(name: "mainPage", title: "Device Health Monitor", install: true, uninstall: true) {
         section("Devices") {
             input "batteryDevices", "capability.battery",
-                title: "Battery devices to watch", multiple: true, required: false
+                title: "Battery devices to watch", multiple: true, required: false, submitOnChange: true
             input "activityDevices", "capability.*",
-                title: "Devices to check for activity", multiple: true, required: false
+                title: "Devices to check for activity", multiple: true, required: false, submitOnChange: true
         }
         section("Thresholds") {
             input "batteryThreshold", "number",
                 title: "Low battery threshold (%)", range: "1..100",
-                defaultValue: DEFAULT_BATTERY_THRESHOLD, required: true
+                defaultValue: DEFAULT_BATTERY_THRESHOLD, required: true, submitOnChange: true
             input "inactivityHours", "number",
                 title: "Inactivity threshold (hours)", range: "1..8760",
-                defaultValue: DEFAULT_INACTIVITY_HOURS, required: true
+                defaultValue: DEFAULT_INACTIVITY_HOURS, required: true, submitOnChange: true
         }
         section("Schedule and notifications") {
             input "checkTime", "time",
                 title: "Daily check time", defaultValue: "08:00", required: true
             input "notifyDevices", "capability.notification",
-                title: "Notification device(s)", multiple: true, required: false
+                title: "Notification device(s)", multiple: true, required: false, submitOnChange: true
             input "onlyNotifyOnProblem", "bool",
-                title: "Only notify if there's a problem", defaultValue: true
+                title: "Only notify if there's a problem", defaultValue: true, submitOnChange: true
         }
         section("Run now") {
             input "runCheckNow", "button", title: "Run check now"
