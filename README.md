@@ -1,2 +1,49 @@
-# hubitat-devices-left-on
-Hubitat Groovy app that emails you when selected devices are still on after a set time
+# Devices Left On Alert
+
+A [Hubitat Elevation](https://hubitat.com) app that checks the switches, lights and outlets you choose at a set time each day and emails you a list of any that are still on.
+
+Example alert:
+
+```
+Still on at 10:00 PM (2): Garage Outlet, Kitchen Light
+```
+
+The app only reads each device's `switch` attribute. It never turns anything off.
+
+## Requirements: an email notification device
+
+Hubitat has no built-in email. The app sends its alert to any **notification device** (`capability.notification`), so you need one that sends email:
+
+1. Install an email notification driver from the Hubitat community (search for "SMTP" or "SendGrid" on [community.hubitat.com](https://community.hubitat.com) or in Hubitat Package Manager), following its instructions.
+2. Create a virtual device that uses that driver and enter your email settings and address.
+3. Test it from the device page (**Device Notification** command) and confirm the email arrives.
+
+Any other notification device (Hubitat mobile app, Pushover, etc.) also works, and you can pick more than one.
+
+## Install
+
+1. In the Hubitat web UI go to **Apps Code** → **New App**.
+2. Paste the contents of [`DevicesLeftOnAlert.groovy`](DevicesLeftOnAlert.groovy) and click **Save**.
+3. Go to **Apps** → **Add User App** → **Devices Left On Alert**.
+4. Fill in the settings below and click **Done**.
+
+You can install the app more than once, e.g. one instance for lights at 11 PM and another for the garage heater at 9 AM on weekdays.
+
+## Settings
+
+| Setting | What it does |
+| --- | --- |
+| Devices to check | Switches, lights, outlets — anything with the Switch capability. |
+| Check time | When to check each day. Default 10:00 PM (hub time zone). |
+| Only on these days | Limit the check to certain days. Empty means every day. |
+| Notification device(s) | Where the alert goes — pick your email device. |
+| Also notify when everything is off | Send an "all off" message too. Off by default, so you only hear about problems. |
+| Run check now | Runs the check immediately and sends the alert if anything is on. |
+| Enable debug logging | Logs each device's state. Turns itself off after 30 minutes. |
+
+The page shows the result of the last check. Messages longer than 1,024 characters (the Pushover limit) end with "…and N more".
+
+## Troubleshooting
+
+- **No email:** check **Logs** for `Devices Left On Alert` lines. If the check ran and found devices on, the problem is the email device — test it from its device page.
+- **Check didn't run:** open the app and click **Done** to re-create the schedule. Make sure the hub's time zone is right under **Settings** → **Location and Modes**.
