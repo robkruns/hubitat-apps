@@ -10,6 +10,8 @@ Still on at 10:00 PM (2): Garage Outlet, Kitchen Light
 
 The app only reads each device's `switch` attribute. It never turns anything off.
 
+Devices whose on/off state can't be read are listed under "Status unknown" and also trigger the alert, so a broken device is never reported as off.
+
 ## Requirements: an email notification device
 
 Hubitat has no built-in email. The app sends its alert to any **notification device** (`capability.notification`), so you need one that sends email:

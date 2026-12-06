@@ -155,14 +155,19 @@ def scheduledCheck() {
 }
 
 private void runCheck() {
-    List onNames = findDevicesOn()
+    Map states = findDeviceStates()
+    List onNames = states.on
+    List unknownNames = states.unknown
     String timeLabel = formatTime(new Date())
     String message
 
     if (!switchDevices) {
         message = "Devices Left On Alert: no devices selected."
-    } else if (onNames) {
-        message = truncateMessage("Still on at ${timeLabel} (${onNames.size()}): ", onNames, MAX_NOTIFICATION_LENGTH)
+    } else if (onNames || unknownNames) {
+        List sections = []
+        if (onNames) sections << [prefix: "Still on at ${timeLabel} (${onNames.size()}): ".toString(), names: onNames]
+        if (unknownNames) sections << [prefix: "Status unknown (${unknownNames.size()}): ".toString(), names: unknownNames]
+        message = truncateMessage(sections, MAX_NOTIFICATION_LENGTH)
     } else {
         message = "All checked devices (${switchDevices.size()}) are off at ${timeLabel}."
     }
@@ -171,17 +176,19 @@ private void runCheck() {
     state.lastRunTime = formatDate(new Date())
     log.info "Devices Left On Alert: ${message}"
 
-    if (onNames || notifyWhenAllOff) {
+    if (onNames || unknownNames || notifyWhenAllOff) {
         sendNotification(message)
     } else {
         logDebug "Nothing is on; not sending a notification"
     }
 }
 
-// Display names of the selected devices whose switch is "on", sorted.
+// Sorted display names of the selected devices whose switch is "on", and of
+// those whose switch is missing, unreadable or neither "on" nor "off".
 // Read-only: currentValue() does not send anything to the device.
-private List findDevicesOn() {
-    List names = []
+private Map findDeviceStates() {
+    List on = []
+    List unknown = []
     (switchDevices ?: []).each { dev ->
         def value = null
         try {
@@ -190,21 +197,37 @@ private List findDevicesOn() {
             log.warn "Could not read switch for ${dev?.displayName}: ${e}"
         }
         logDebug "${dev.displayName}: switch=${value}"
-        if (value?.toString()?.toLowerCase() == "on") names << dev.displayName
+        String v = value?.toString()?.trim()?.toLowerCase()
+        if (v == "on") on << dev.displayName
+        else if (v != "off") unknown << dev.displayName
     }
-    return names.sort()
+    return [on: on.sort(), unknown: unknown.sort()]
 }
 
-// prefix + comma-separated names, cut down with "…and N more" if needed so
-// it fits in maxLength characters.
-private String truncateMessage(String prefix, List names, Integer maxLength) {
-    String full = prefix + names.join(", ")
+// One line per section ("prefix" + comma-separated names). If the result is
+// longer than maxLength, drop names from the end and add "…and N more".
+private String truncateMessage(List sections, Integer maxLength) {
+    String full = renderSections(sections, null)
     if (full.length() <= maxLength) return full
-    for (int shown = names.size() - 1; shown >= 0; shown--) {
-        String text = prefix + names.take(shown).join(", ") + " …and ${names.size() - shown} more"
+    int total = sections.sum { it.names.size() } as int
+    for (int shown = total - 1; shown >= 0; shown--) {
+        String text = renderSections(sections, shown) + " …and ${total - shown} more"
         if (text.length() <= maxLength) return text
     }
     return full.take(maxLength)
+}
+
+// Render sections, listing at most maxNames names in total (null = all).
+// A section whose names are all cut is left out.
+private String renderSections(List sections, Integer maxNames) {
+    int remaining = (maxNames == null) ? (sections.sum { it.names.size() } as int) : maxNames
+    List lines = []
+    sections.each { s ->
+        List shown = s.names.take(Math.min(remaining, s.names.size()))
+        remaining -= shown.size()
+        if (shown || maxNames == null) lines << (s.prefix + shown.join(", "))
+    }
+    return lines.join("\n")
 }
 
 private void sendNotification(String message) {
