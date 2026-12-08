@@ -176,8 +176,8 @@ private void runCheck() {
     List onNames = states.on
     List unknownNames = states.unknown
     // Each check gets a new id, so a "Turn these off" link only works for the
-    // devices listed in the most recent alert.
-    state.lastCheckId = now().toString()
+    // devices listed in the most recent alert. It is random so it can't be guessed.
+    state.lastCheckId = UUID.randomUUID().toString()
     state.lastOnIds = states.onIds
     String timeLabel = formatTime(new Date())
     String message
