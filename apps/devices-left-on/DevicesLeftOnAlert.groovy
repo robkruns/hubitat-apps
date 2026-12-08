@@ -253,13 +253,13 @@ private Map findDeviceStates() {
     return [on: on.sort(), onIds: onIds, unknown: unknown.sort()]
 }
 
-// Email subject, e.g. "3 devices still on at 10:00 PM". It must not contain a
-// comma: the Email Notification driver ends the subject at the first comma.
+// Email subject, e.g. "3 devices still on at 10:00 PM". Devices with an
+// unknown state are only in the body, unless nothing was on. It must not
+// contain a comma: the Email Notification driver ends the subject at the
+// first comma.
 private String alertSubject(int onCount, int unknownCount, String timeLabel) {
-    String on = "${deviceCount(onCount)} still on"
-    String unknown = "${deviceCount(unknownCount)} with unknown state"
-    String what = (onCount && unknownCount) ? "${on} and ${unknown}" : (onCount ? on : unknown)
-    return "${what} at ${timeLabel}"
+    if (onCount) return "${deviceCount(onCount)} still on at ${timeLabel}"
+    return "Couldn't tell whether ${deviceCount(unknownCount)} ${unknownCount == 1 ? 'was' : 'were'} on at ${timeLabel}"
 }
 
 private String deviceCount(int n) {
