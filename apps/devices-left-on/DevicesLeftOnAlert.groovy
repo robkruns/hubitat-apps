@@ -27,6 +27,7 @@ definition(
 @groovy.transform.Field static final String DEFAULT_TIME_LABEL = "10:00 PM"
 @groovy.transform.Field static final String DEFAULT_CRON = "0 0 22 * * ?"  // 10:00 PM daily
 @groovy.transform.Field static final Integer DEBUG_LOG_SECONDS = 1800     // 30 minutes
+@groovy.transform.Field static final String DIVIDER = "------------------------------"
 @groovy.transform.Field static final Map DAYS = [
     "SUN": "Sunday", "MON": "Monday", "TUE": "Tuesday", "WED": "Wednesday",
     "THU": "Thursday", "FRI": "Friday", "SAT": "Saturday"
@@ -71,6 +72,10 @@ def mainPage() {
             input "notifyDevices", "capability.notification",
                 title: "Notification device(s) - pick your email device here", multiple: true, required: true,
                 submitOnChange: true
+            input "emailSubject", "bool",
+                title: "Put the result in the email subject (Hubitat's Email Notification driver). " +
+                    "Turn off if other notification devices show \"Subject:\" in the message.",
+                defaultValue: true, submitOnChange: true
             input "notifyWhenAllOff", "bool",
                 title: "Also notify when everything is off", defaultValue: false, submitOnChange: true
             input "includeOffLink", "bool",
@@ -84,7 +89,8 @@ def mainPage() {
             input "runCheckNow", "button", title: "Run check now"
             if (state.lastReport) {
                 String report = escapeHtml(state.lastReport).replace("\n", "<br>")
-                paragraph "<b>Last check (${state.lastRunTime}):</b><br>${report}"
+                String subject = (useSubject() && state.lastSubject) ? "Subject: ${escapeHtml(state.lastSubject)}<br><br>" : ""
+                paragraph "<b>Last check (${state.lastRunTime}):</b><br>${subject}${report}"
             } else {
                 paragraph "No check yet. Click \"Run check now\" or wait for the scheduled check."
             }
@@ -181,10 +187,12 @@ private void runCheck() {
     state.lastOnIds = states.onIds
     String timeLabel = formatTime(new Date())
     String message
+    String subject
     String offLink = ""
 
     if (!switchDevices) {
         message = "Devices Left On Alert: no devices selected."
+        subject = "Devices Left On Alert: no devices selected"
     } else if (onNames || unknownNames) {
         List sections = []
         if (onNames) {
@@ -194,22 +202,25 @@ private void runCheck() {
             sections << renderList("Couldn't tell whether ${countPhrase(unknownNames.size(), false)} on or off:", unknownNames)
         }
         message = sections.join("\n\n")
+        subject = alertSubject(onNames.size(), unknownNames.size(), timeLabel)
         if (onNames && includeOffLink && ensureAccessToken()) {
-            offLink = "\n\nTurn these off (you'll be asked to confirm):\n${offLinkUrl()}"
+            offLink = "\n\n${DIVIDER}\nTurn these off (you'll be asked to confirm):\n${offLinkUrl()}"
         }
     } else {
         int count = switchDevices.size()
         message = (count == 1) ? "The checked device was off at ${timeLabel}." : "All ${count} checked devices were off at ${timeLabel}."
+        subject = "Everything was off at ${timeLabel}"
     }
 
     // The link carries the access token, so it is kept out of the log.
-    log.info "Devices Left On Alert: ${message}${offLink ? ' (with Turn these off link)' : ''}"
+    log.info "Devices Left On Alert${offLink ? ' (with Turn these off link)' : ''}: ${message}"
     message += offLink
     state.lastReport = message
+    state.lastSubject = subject
     state.lastRunTime = formatDate(new Date())
 
     if (onNames || unknownNames || notifyWhenAllOff) {
-        sendNotification(message)
+        sendNotification(useSubject() ? "Subject: ${subject},${message}" : message)
     } else {
         logDebug "Nothing is on; not sending a notification"
     }
@@ -240,6 +251,24 @@ private Map findDeviceStates() {
         }
     }
     return [on: on.sort(), onIds: onIds, unknown: unknown.sort()]
+}
+
+// Email subject, e.g. "3 devices still on at 10:00 PM". It must not contain a
+// comma: the Email Notification driver ends the subject at the first comma.
+private String alertSubject(int onCount, int unknownCount, String timeLabel) {
+    String on = "${deviceCount(onCount)} still on"
+    String unknown = "${deviceCount(unknownCount)} with unknown state"
+    String what = (onCount && unknownCount) ? "${on} and ${unknown}" : (onCount ? on : unknown)
+    return "${what} at ${timeLabel}"
+}
+
+private String deviceCount(int n) {
+    return (n == 1) ? "1 device" : "${n} devices"
+}
+
+// Settings saved before this option existed have no value; treat that as on.
+private boolean useSubject() {
+    return emailSubject != false
 }
 
 // "This device was" / "These 3 devices were" (lowercase when not capitalized).
