@@ -6,9 +6,11 @@
  *  notification listing them. Pick an email notification device (see the
  *  README) to get the alert by email.
  *
- *  This app is read-only: it only reads each device's "switch" attribute and
- *  never turns anything off. The only command it sends is
- *  deviceNotification() to the notification device(s) you pick.
+ *  By default the app is read-only: it only reads each device's "switch"
+ *  attribute and sends deviceNotification() to the notification device(s)
+ *  you pick. If you turn on "Include a 'Turn these off' link", the alert
+ *  also has a link that, after you confirm on the page it opens, sends off()
+ *  to the devices listed in that alert. Nothing else is ever turned off.
  */
 
 definition(
@@ -32,6 +34,17 @@ definition(
 
 preferences {
     page(name: "mainPage")
+}
+
+// Web endpoint behind the "Turn these off" link. It needs OAuth enabled for
+// this app in Apps Code, and every request must carry the app's access token.
+// GET only shows a confirmation page; the devices are turned off by the POST
+// that page's button sends, so link scanners that open links in emails can't
+// turn anything off.
+mappings {
+    path("/turnOff") {
+        action: [GET: "turnOffConfirmPage", POST: "turnOffDevices"]
+    }
 }
 
 /* ---------------------------------------------------------------------------
@@ -60,6 +73,12 @@ def mainPage() {
                 submitOnChange: true
             input "notifyWhenAllOff", "bool",
                 title: "Also notify when everything is off", defaultValue: false, submitOnChange: true
+            input "includeOffLink", "bool",
+                title: "Include a 'Turn these off' link in the alert", defaultValue: false, submitOnChange: true
+            if (includeOffLink && !ensureAccessToken()) {
+                paragraph "<b>OAuth is not enabled for this app.</b> In Apps Code, open Devices Left On Alert, " +
+                    "click OAuth, then Enable OAuth in App, Update and Save. Then come back here and click Done."
+            }
         }
         section("Run now") {
             input "runCheckNow", "button", title: "Run check now"
@@ -93,6 +112,7 @@ def updated() {
 }
 
 def initialize() {
+    if (includeOffLink) ensureAccessToken()
     String cron = buildCron()
     logDebug "Scheduling check with cron '${cron}'"
     schedule(cron, "scheduledCheck")
@@ -155,8 +175,13 @@ private void runCheck() {
     Map states = findDeviceStates()
     List onNames = states.on
     List unknownNames = states.unknown
+    // Each check gets a new id, so a "Turn these off" link only works for the
+    // devices listed in the most recent alert. It is random so it can't be guessed.
+    state.lastCheckId = UUID.randomUUID().toString()
+    state.lastOnIds = states.onIds
     String timeLabel = formatTime(new Date())
     String message
+    String offLink = ""
 
     if (!switchDevices) {
         message = "Devices Left On Alert: no devices selected."
@@ -169,14 +194,19 @@ private void runCheck() {
             sections << renderList("Couldn't tell whether ${countPhrase(unknownNames.size(), false)} on or off:", unknownNames)
         }
         message = sections.join("\n\n")
+        if (onNames && includeOffLink && ensureAccessToken()) {
+            offLink = "\n\nTurn these off (you'll be asked to confirm):\n${offLinkUrl()}"
+        }
     } else {
         int count = switchDevices.size()
         message = (count == 1) ? "The checked device was off at ${timeLabel}." : "All ${count} checked devices were off at ${timeLabel}."
     }
 
+    // The link carries the access token, so it is kept out of the log.
+    log.info "Devices Left On Alert: ${message}${offLink ? ' (with Turn these off link)' : ''}"
+    message += offLink
     state.lastReport = message
     state.lastRunTime = formatDate(new Date())
-    log.info "Devices Left On Alert: ${message}"
 
     if (onNames || unknownNames || notifyWhenAllOff) {
         sendNotification(message)
@@ -186,10 +216,12 @@ private void runCheck() {
 }
 
 // Sorted display names of the selected devices whose switch is "on", and of
-// those whose switch is missing, unreadable or neither "on" nor "off".
+// those whose switch is missing, unreadable or neither "on" nor "off", plus
+// the ids of the "on" devices (as strings) for the "Turn these off" link.
 // Read-only: currentValue() does not send anything to the device.
 private Map findDeviceStates() {
     List on = []
+    List onIds = []
     List unknown = []
     (switchDevices ?: []).each { dev ->
         def value = null
@@ -200,10 +232,14 @@ private Map findDeviceStates() {
         }
         logDebug "${dev.displayName}: switch=${value}"
         String v = value?.toString()?.trim()?.toLowerCase()
-        if (v == "on") on << dev.displayName
-        else if (v != "off") unknown << dev.displayName
+        if (v == "on") {
+            on << dev.displayName
+            onIds << dev.id.toString()
+        } else if (v != "off") {
+            unknown << dev.displayName
+        }
     }
-    return [on: on.sort(), unknown: unknown.sort()]
+    return [on: on.sort(), onIds: onIds, unknown: unknown.sort()]
 }
 
 // "This device was" / "These 3 devices were" (lowercase when not capitalized).
@@ -223,6 +259,86 @@ private void sendNotification(String message) {
         return
     }
     notifyDevices.each { it.deviceNotification(message) }
+}
+
+/* ---------------------------------------------------------------------------
+ * "Turn these off" link
+ * ------------------------------------------------------------------------- */
+
+// Create the app's access token if needed. Returns false if OAuth is not
+// enabled for this app in Apps Code (createAccessToken() throws then).
+private boolean ensureAccessToken() {
+    if (state.accessToken) return true
+    try {
+        state.accessToken = createAccessToken()
+    } catch (e) {
+        log.warn "Could not create an access token; enable OAuth for this app in Apps Code: ${e}"
+        return false
+    }
+    return state.accessToken as boolean
+}
+
+// Cloud URL for the confirmation page of the most recent check.
+private String offLinkUrl() {
+    return "${getFullApiServerUrl()}/turnOff?access_token=${state.accessToken}&check=${state.lastCheckId}"
+}
+
+// The selected devices listed as on in the most recent alert, or null if the
+// link is not from the most recent check (or the link option is off).
+private List linkDevices() {
+    if (!includeOffLink || !params?.check || params.check.toString() != state.lastCheckId) return null
+    List ids = state.lastOnIds ?: []
+    return (switchDevices ?: []).findAll { ids.contains(it.id.toString()) }
+}
+
+// GET /turnOff: list the devices and ask for confirmation. The form posts
+// back to the same URL (including the token and check id).
+def turnOffConfirmPage() {
+    List devs = linkDevices()
+    if (devs == null) return renderPage(expiredText())
+    if (!devs) return renderPage("<p>There is nothing to turn off.</p>")
+    String what = (devs.size() == 1) ? "this device" : "these ${devs.size()} devices"
+    return renderPage("<p>Turn off ${what}?</p>" +
+        htmlList(devs.collect { it.displayName }) +
+        // Hubitat's cloud endpoint fails with a 500 on a form POST with an
+        // empty body, so the form sends a field.
+        "<form method=\"post\"><input type=\"hidden\" name=\"confirm\" value=\"1\"><button type=\"submit\" style=\"font-size:1.2em;padding:0.5em 1em\">Turn off</button></form>")
+}
+
+// POST /turnOff: send off() to the listed devices.
+def turnOffDevices() {
+    List devs = linkDevices()
+    if (devs == null) return renderPage(expiredText())
+    List done = []
+    List failed = []
+    devs.each { dev ->
+        try {
+            dev.off()
+            done << dev.displayName
+        } catch (e) {
+            log.warn "Could not turn off ${dev.displayName}: ${e}"
+            failed << dev.displayName
+        }
+    }
+    log.info "Devices Left On Alert: turned off from link: ${done.join(', ')}"
+    String html = done ? "<p>Sent the off command to:</p>" + htmlList(done) : "<p>There is nothing to turn off.</p>"
+    if (failed) html += "<p>Could not turn off:</p>" + htmlList(failed)
+    return renderPage(html)
+}
+
+private String expiredText() {
+    return "<p>This link has expired. Only the link in the most recent alert works.</p>"
+}
+
+private String htmlList(List names) {
+    return "<ul>" + names.sort().collect { "<li>${escapeHtml(it.toString())}</li>" }.join("") + "</ul>"
+}
+
+private def renderPage(String body) {
+    String html = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+        "<title>Devices Left On Alert</title></head><body style=\"font-family:sans-serif\">" +
+        "<h2>Devices Left On Alert</h2>${body}</body></html>"
+    return render(contentType: "text/html", data: html, status: 200)
 }
 
 /* ---------------------------------------------------------------------------
