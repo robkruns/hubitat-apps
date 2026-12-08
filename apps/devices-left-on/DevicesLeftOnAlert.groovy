@@ -300,7 +300,9 @@ def turnOffConfirmPage() {
     String what = (devs.size() == 1) ? "this device" : "these ${devs.size()} devices"
     return renderPage("<p>Turn off ${what}?</p>" +
         htmlList(devs.collect { it.displayName }) +
-        "<form method=\"post\"><button type=\"submit\" style=\"font-size:1.2em;padding:0.5em 1em\">Turn off</button></form>")
+        // Hubitat's cloud endpoint fails with a 500 on a form POST with an
+        // empty body, so the form sends a field.
+        "<form method=\"post\"><input type=\"hidden\" name=\"confirm\" value=\"1\"><button type=\"submit\" style=\"font-size:1.2em;padding:0.5em 1em\">Turn off</button></form>")
 }
 
 // POST /turnOff: send off() to the listed devices.
