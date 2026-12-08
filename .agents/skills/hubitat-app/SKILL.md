@@ -20,7 +20,10 @@ description: Conventions for writing Hubitat Elevation user apps in Groovy for t
 
 ## House rules
 - Monitoring apps are read-only: never send commands to the devices they
-  watch.
+  watch. Exception: an action the user opts in to with a setting (off by
+  default), which only acts on the devices the alert listed and needs an
+  explicit confirmation (e.g. a link that opens a confirm page; the action
+  runs on POST, never on GET).
 - Send alerts with deviceNotification(message) on the selected
   capability.notification devices (my phone and my email device).
 - Combine findings into one message per check. No message per device.
