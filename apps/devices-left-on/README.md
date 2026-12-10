@@ -45,7 +45,7 @@ You can install the app more than once, e.g. one instance for lights at 11 PM an
 | Notification device(s) | Where the alert goes — pick your email device. |
 | Put the result in the email subject | On by default. Sets the subject to e.g. "2 devices still on at 10:00 PM" by starting the message with `Subject: …,`, which Hubitat's built-in Email Notification driver understands. Turn it off if another notification device (e.g. Pushover) shows the "Subject:" text. |
 | Include a 'Turn these off' link in the alert | Adds a link to turn off the devices listed as on. Off by default. Needs OAuth (see below). |
-| Photo or GIF URL for the confirmation page | Shown when the link option is on. Optional `https://` image URL displayed at the top of the confirmation page. |
+| Photo or GIF URL for the confirmation page | Shown when the link option is on. Pre-filled with the bundled `lights-left-on.gif`; replace with any public `https://` image URL or clear to hide. |
 | Also notify when everything is off | Send an "all off" message too. Off by default, so you only hear about problems. |
 | Run check now | Runs the check immediately and sends the alert if anything is on. |
 | Enable debug logging | Logs each device's state. Turns itself off after 30 minutes. |
@@ -65,7 +65,7 @@ https://cloud.hubitat.com/api/<hub id>/apps/<app id>/turnOff?access_token=…&ch
 Opening the link checks each device's current state and shows pre-checked checkboxes for anything still on, plus a **Turn off selected** button. Uncheck any device you want to leave on before pressing the button. Devices that were already turned off since the alert was sent are listed separately under **Already off**. Nothing is turned off until you press the button, so email security scanners that open links can't turn your devices off.
 
 - **Setup:** in **Apps Code**, open Devices Left On Alert, click **OAuth** → **Enable OAuth in App** → **Update**, then **Save**. Then open the app, turn on the setting and click **Done**. Until OAuth is on, the app page shows a warning and alerts are sent without the link.
-- **Optional photo or GIF:** paste any public `https://` image or GIF URL into **Photo or GIF URL for the confirmation page** and click **Done** to display it at the top of the confirmation page. Because the link opens through `cloud.hubitat.com`, the URL must be reachable from your phone or browser (not a local-only LAN address if you open it away from home).
+- **Optional photo or GIF:** pre-filled with the bundled `lights-left-on.gif` (served from GitHub once merged to `main`). You can swap it for any public `https://` image or GIF URL in **Photo or GIF URL for the confirmation page**, or clear the field to hide it, then click **Done**. Because the link opens through `cloud.hubitat.com`, the URL must be reachable from your phone or browser (not a local-only LAN address if you open it away from home).
 - **What it turns off:** only the devices you leave checked from the ones listed as on in that alert. Devices with an unknown state at alert time aren't included.
 - **Expiry:** only the link from the most recent check works. Every check makes older links expire, including **Run check now**.
 - **Security:** anyone who has the email can use the link. It can only turn off the listed devices.

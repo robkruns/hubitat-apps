@@ -28,6 +28,8 @@ definition(
 @groovy.transform.Field static final String DEFAULT_CRON = "0 0 22 * * ?"  // 10:00 PM daily
 @groovy.transform.Field static final Integer DEBUG_LOG_SECONDS = 1800     // 30 minutes
 @groovy.transform.Field static final String DIVIDER = "------------------------------"
+@groovy.transform.Field static final String DEFAULT_CONFIRM_IMAGE_URL =
+    "https://raw.githubusercontent.com/robkruns/hubitat-apps/main/apps/devices-left-on/lights-left-on.gif"
 @groovy.transform.Field static final Map DAYS = [
     "SUN": "Sunday", "MON": "Monday", "TUE": "Tuesday", "WED": "Wednesday",
     "THU": "Thursday", "FRI": "Friday", "SAT": "Saturday"
@@ -83,6 +85,7 @@ def mainPage() {
             if (includeOffLink) {
                 input "confirmImageUrl", "text",
                     title: "Photo or GIF URL for the confirmation page (optional, https://)",
+                    defaultValue: DEFAULT_CONFIRM_IMAGE_URL,
                     required: false
             }
             if (includeOffLink && !ensureAccessToken()) {
