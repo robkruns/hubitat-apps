@@ -80,6 +80,11 @@ def mainPage() {
                 title: "Also notify when everything is off", defaultValue: false, submitOnChange: true
             input "includeOffLink", "bool",
                 title: "Include a 'Turn these off' link in the alert", defaultValue: false, submitOnChange: true
+            if (includeOffLink) {
+                input "confirmImageUrl", "text",
+                    title: "Photo or GIF URL for the confirmation page (optional, https:// or http://)",
+                    required: false
+            }
             if (includeOffLink && !ensureAccessToken()) {
                 paragraph "<b>OAuth is not enabled for this app.</b> In Apps Code, open Devices Left On Alert, " +
                     "click OAuth, then Enable OAuth in App, Update and Save. Then come back here and click Done."
@@ -226,23 +231,30 @@ private void runCheck() {
     }
 }
 
+// Read-only: currentValue() does not send anything to the device.
+// Returns "on", "off", or "unknown".
+private String readSwitchState(dev) {
+    def value = null
+    try {
+        value = dev.currentValue("switch")
+    } catch (e) {
+        log.warn "Could not read switch for ${dev?.displayName}: ${e}"
+    }
+    logDebug "${dev.displayName}: switch=${value}"
+    String v = value?.toString()?.trim()?.toLowerCase()
+    if (v == "on" || v == "off") return v
+    return "unknown"
+}
+
 // Sorted display names of the selected devices whose switch is "on", and of
 // those whose switch is missing, unreadable or neither "on" nor "off", plus
 // the ids of the "on" devices (as strings) for the "Turn these off" link.
-// Read-only: currentValue() does not send anything to the device.
 private Map findDeviceStates() {
     List on = []
     List onIds = []
     List unknown = []
     (switchDevices ?: []).each { dev ->
-        def value = null
-        try {
-            value = dev.currentValue("switch")
-        } catch (e) {
-            log.warn "Could not read switch for ${dev?.displayName}: ${e}"
-        }
-        logDebug "${dev.displayName}: switch=${value}"
-        String v = value?.toString()?.trim()?.toLowerCase()
+        String v = readSwitchState(dev)
         if (v == "on") {
             on << dev.displayName
             onIds << dev.id.toString()
@@ -320,27 +332,116 @@ private List linkDevices() {
     return (switchDevices ?: []).findAll { ids.contains(it.id.toString()) }
 }
 
-// GET /turnOff: list the devices and ask for confirmation. The form posts
+// Pull the checked device ids from the POST form. Each checkbox uses a unique
+// name ("dev_<id>") so duplicate form keys are avoided, and we check both
+// params and the raw request body in case Hubitat does not merge form fields
+// into params.
+private Set selectedIdsFromPost() {
+    Set ids = [] as Set
+    (params ?: [:]).each { k, v ->
+        String key = k?.toString()
+        if (key?.startsWith("dev_") && v) {
+            ids << key.substring(4)
+        }
+    }
+    if (!ids) {
+        String body = null
+        try {
+            body = request?.body?.toString()
+        } catch (e) {
+            logDebug "Could not read request.body: ${e}"
+        }
+        if (body) {
+            body.split("&").each { part ->
+                int eq = part.indexOf("=")
+                String key = (eq >= 0) ? part.substring(0, eq) : part
+                String val = (eq >= 0) ? part.substring(eq + 1) : ""
+                if (key.startsWith("dev_") && val) {
+                    ids << key.substring(4)
+                }
+            }
+        }
+    }
+    return ids
+}
+
+// Optional photo or GIF shown at the top of the confirmation page. Only
+// http(s) URLs are rendered.
+private String confirmImageHtml() {
+    String url = confirmImageUrl?.toString()?.trim()
+    if (!url) return ""
+    String lower = url.toLowerCase()
+    if (!lower.startsWith("https://") && !lower.startsWith("http://")) return ""
+    return "<img src=\"${escapeHtml(url)}\" alt=\"\" style=\"max-width:100%;max-height:280px;border-radius:10px;display:block;margin:0 0 1em 0\">"
+}
+
+// GET /turnOff: check each device's live state, show pre-checked checkboxes
+// for devices still on, and list any that are already off. The form posts
 // back to the same URL (including the token and check id).
 def turnOffConfirmPage() {
     List devs = linkDevices()
     if (devs == null) return renderPage(expiredText())
     if (!devs) return renderPage("<p>There is nothing to turn off.</p>")
-    String what = (devs.size() == 1) ? "this device" : "these ${devs.size()} devices"
-    return renderPage("<p>Turn off ${what}?</p>" +
-        htmlList(devs.collect { it.displayName }) +
+
+    List stillOn = []
+    List alreadyOff = []
+    devs.sort { it.displayName.toString().toLowerCase() }.each { dev ->
+        String st = readSwitchState(dev)
+        if (st == "off") {
+            alreadyOff << dev
+        } else {
+            stillOn << [dev: dev, unknown: (st == "unknown")]
+        }
+    }
+
+    String img = confirmImageHtml()
+    if (!stillOn) {
+        return renderPage(img +
+            "<p>All devices from this alert are already off.</p>" +
+            mutedHtmlList(alreadyOff.collect { it.displayName }))
+    }
+
+    String what = (stillOn.size() == 1) ? "this device" : "these ${stillOn.size()} devices"
+    String checkboxes = stillOn.collect { item ->
+        String id = escapeHtml(item.dev.id.toString())
+        String name = escapeHtml(item.dev.displayName.toString())
+        String note = item.unknown ? " <span style=\"color:#666;font-size:0.9em\">(status unknown)</span>" : ""
+        "<label style=\"display:flex;align-items:center;gap:0.6em;padding:0.45em 0;cursor:pointer;font-size:1.05em\">" +
+            "<input type=\"checkbox\" name=\"dev_${id}\" value=\"1\" checked style=\"width:1.25em;height:1.25em\">" +
+            "<span>${name}${note}</span></label>"
+    }.join("")
+
+    String html = img +
+        "<p>Uncheck anything you want to leave on, then tap <b>Turn off selected</b> (${what}):</p>" +
         // Hubitat's cloud endpoint fails with a 500 on a form POST with an
-        // empty body, so the form sends a field.
-        "<form method=\"post\"><input type=\"hidden\" name=\"confirm\" value=\"1\"><button type=\"submit\" style=\"font-size:1.2em;padding:0.5em 1em\">Turn off</button></form>")
+        // empty body, so the form always sends a hidden field even if every
+        // checkbox is unchecked.
+        "<form method=\"post\">" +
+        "<input type=\"hidden\" name=\"confirm\" value=\"1\">" +
+        "<div style=\"margin:0.5em 0 1.2em 0\">${checkboxes}</div>" +
+        "<button type=\"submit\" style=\"font-size:1.1em;padding:0.6em 1.2em;border:none;border-radius:8px;background:#1f6feb;color:#fff;cursor:pointer\">Turn off selected</button>" +
+        "</form>"
+
+    if (alreadyOff) {
+        html += "<p style=\"color:#666;margin-top:1.5em\">Already off:</p>" +
+            mutedHtmlList(alreadyOff.collect { it.displayName })
+    }
+    return renderPage(html)
 }
 
-// POST /turnOff: send off() to the listed devices.
+// POST /turnOff: send off() only to the checked devices from the alert.
 def turnOffDevices() {
     List devs = linkDevices()
     if (devs == null) return renderPage(expiredText())
+    Set selected = selectedIdsFromPost()
+    List chosen = devs.findAll { selected.contains(it.id.toString()) }
+    if (!chosen) {
+        return renderPage("<p>No devices were selected. Nothing was turned off.</p>" +
+            "<p><a href=\"\">Go back</a></p>")
+    }
     List done = []
     List failed = []
-    devs.each { dev ->
+    chosen.each { dev ->
         try {
             dev.off()
             done << dev.displayName
@@ -349,9 +450,12 @@ def turnOffDevices() {
             failed << dev.displayName
         }
     }
+    List leftOn = devs.findAll { !selected.contains(it.id.toString()) && readSwitchState(it) != "off" }
+        .collect { it.displayName }
     log.info "Devices Left On Alert: turned off from link: ${done.join(', ')}"
     String html = done ? "<p>Sent the off command to:</p>" + htmlList(done) : "<p>There is nothing to turn off.</p>"
     if (failed) html += "<p>Could not turn off:</p>" + htmlList(failed)
+    if (leftOn) html += "<p style=\"color:#666\">Left on:</p>" + mutedHtmlList(leftOn)
     return renderPage(html)
 }
 
@@ -363,9 +467,14 @@ private String htmlList(List names) {
     return "<ul>" + names.sort().collect { "<li>${escapeHtml(it.toString())}</li>" }.join("") + "</ul>"
 }
 
+private String mutedHtmlList(List names) {
+    return "<ul style=\"color:#666\">" + names.sort().collect { "<li>${escapeHtml(it.toString())}</li>" }.join("") + "</ul>"
+}
+
 private def renderPage(String body) {
     String html = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
-        "<title>Devices Left On Alert</title></head><body style=\"font-family:sans-serif\">" +
+        "<title>Devices Left On Alert</title></head>" +
+        "<body style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:480px;margin:1.5em auto;padding:0 1em;line-height:1.4\">" +
         "<h2>Devices Left On Alert</h2>${body}</body></html>"
     return render(contentType: "text/html", data: html, status: 200)
 }
@@ -386,9 +495,10 @@ private String formatTime(Date d) {
     return d.format("h:mm a", tz())
 }
 
-// Device names are user-entered; escape them before showing as HTML.
+// Device names and URLs are user-entered; escape them before showing as HTML.
 private String escapeHtml(String s) {
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;").replace("'", "&#39;")
 }
 
 private void logDebug(String msg) {
