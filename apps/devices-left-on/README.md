@@ -45,7 +45,7 @@ You can install the app more than once, e.g. one instance for lights at 11 PM an
 | Notification device(s) | Where the alert goes — pick your email device. |
 | Put the result in the email subject | On by default. Sets the subject to e.g. "2 devices still on at 10:00 PM" by starting the message with `Subject: …,`, which Hubitat's built-in Email Notification driver understands. Turn it off if another notification device (e.g. Pushover) shows the "Subject:" text. |
 | Include a 'Turn these off' link in the alert | Adds a link to turn off the devices listed as on. Off by default. Needs OAuth (see below). |
-| Photo or GIF URL for the confirmation page | Shown when the link option is on. Optional `https://` or `http://` image URL displayed at the top of the confirmation page. |
+| Photo or GIF URL for the confirmation page | Shown when the link option is on. Optional `https://` image URL displayed at the top of the confirmation page. |
 | Also notify when everything is off | Send an "all off" message too. Off by default, so you only hear about problems. |
 | Run check now | Runs the check immediately and sends the alert if anything is on. |
 | Enable debug logging | Logs each device's state. Turns itself off after 30 minutes. |

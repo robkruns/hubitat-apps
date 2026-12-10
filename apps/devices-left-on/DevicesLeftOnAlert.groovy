@@ -82,7 +82,7 @@ def mainPage() {
                 title: "Include a 'Turn these off' link in the alert", defaultValue: false, submitOnChange: true
             if (includeOffLink) {
                 input "confirmImageUrl", "text",
-                    title: "Photo or GIF URL for the confirmation page (optional, https:// or http://)",
+                    title: "Photo or GIF URL for the confirmation page (optional, https://)",
                     required: false
             }
             if (includeOffLink && !ensureAccessToken()) {
@@ -366,12 +366,12 @@ private Set selectedIdsFromPost() {
 }
 
 // Optional photo or GIF shown at the top of the confirmation page. Only
-// http(s) URLs are rendered.
+// https:// URLs are rendered because the cloud confirmation page is HTTPS
+// and browsers block or upgrade plain http:// mixed content.
 private String confirmImageHtml() {
     String url = confirmImageUrl?.toString()?.trim()
     if (!url) return ""
-    String lower = url.toLowerCase()
-    if (!lower.startsWith("https://") && !lower.startsWith("http://")) return ""
+    if (!url.toLowerCase().startsWith("https://")) return ""
     return "<img src=\"${escapeHtml(url)}\" alt=\"\" style=\"max-width:100%;max-height:280px;border-radius:10px;display:block;margin:0 0 1em 0\">"
 }
 
