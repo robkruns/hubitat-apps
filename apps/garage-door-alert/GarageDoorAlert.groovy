@@ -337,12 +337,11 @@ def durationCheck() {
     allMonitoredDevices().each { item ->
         String devId = item.dev.id.toString()
         String st = readDoorState(item.dev, item.isGarageDoor)
-        if (st == "closed") {
+        if (st != "open") {
             openSince.remove(devId)
             alertedOpen.remove(devId)
             return
         }
-        if (st != "open") return
 
         long openedAt = openSince.containsKey(devId) ? toLong(openSince[devId], nowMs) : nowMs
         openSince[devId] = openedAt
