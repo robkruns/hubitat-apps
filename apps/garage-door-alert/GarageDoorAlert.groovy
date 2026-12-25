@@ -337,11 +337,15 @@ def durationCheck() {
     allMonitoredDevices().each { item ->
         String devId = item.dev.id.toString()
         String st = readDoorState(item.dev, item.isGarageDoor)
-        if (st != "open") {
+        if (st == "closed") {
             openSince.remove(devId)
             alertedOpen.remove(devId)
             return
         }
+        // Leave openSince intact when a door transiently reads "unknown" so
+        // its original open time is preserved if it reports "open" again;
+        // scheduleNextDurationCheck() skips non-open doors to avoid polling.
+        if (st != "open") return
 
         long openedAt = openSince.containsKey(devId) ? toLong(openSince[devId], nowMs) : nowMs
         openSince[devId] = openedAt
@@ -387,14 +391,23 @@ private void scheduleNextDurationCheck() {
         return
     }
 
+    Map openSince = openSinceMap()
+    if (!openSince) {
+        unschedule("durationCheck")
+        return
+    }
+
     long nowMs = now()
     long thresholdMs = durationMinutes() * 60L * 1000L
-    Map openSince = openSinceMap()
     Map alertedOpen = alertedOpenMap()
     Long soonestWaitMs = null
 
-    openSince.each { devId, openedVal ->
-        long openedAt = toLong(openedVal, nowMs)
+    allMonitoredDevices().each { item ->
+        String devId = item.dev.id.toString()
+        if (!openSince.containsKey(devId)) return
+        if (readDoorState(item.dev, item.isGarageDoor) != "open") return
+
+        long openedAt = toLong(openSince[devId], nowMs)
         Long dueAt = null
         if (!alertedOpen.containsKey(devId)) {
             dueAt = openedAt + thresholdMs
