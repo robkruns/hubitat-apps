@@ -25,7 +25,8 @@ definition(
     category: "Convenience",
     iconUrl: "",
     iconX2Url: "",
-    singleInstance: false
+    singleInstance: false,
+    singleThreaded: true
 )
 
 @groovy.transform.Field static final String DEFAULT_TIME_LABEL = "9:30 PM"
