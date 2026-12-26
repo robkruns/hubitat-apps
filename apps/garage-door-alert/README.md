@@ -23,7 +23,7 @@ This garage door has been open for over 2 hours (as of 4:15 PM):
 - Garage Door (open 2h)
 ```
 
-This app is **read-only**: it only reads each device's `door` or `contact` attribute and listens to open/close events. It never sends open or close commands to your garage doors.
+By default this app is **read-only**: it only reads each device's `door` or `contact` attribute and listens to open/close events. You can opt in to a ["Close garage door" link](#close-garage-door-link) in the alert (off by default).
 
 Devices whose state can't be read during a scheduled or manual check are listed separately ("Couldn't tell whether this garage door was open or closed") and still trigger an alert so a broken sensor isn't silently reported as closed.
 
@@ -62,6 +62,8 @@ Any other notification device (Hubitat mobile app, Pushover, etc.) also works, a
 | Notification device(s) | — | Where alerts go — pick your email device (and/or phone). |
 | Put the result in the email subject | On | Starts the message with `Subject: …,`, which Hubitat's built-in Email Notification driver uses as the email subject. Turn off if another notifier displays `Subject:` in the body. |
 | Also notify when all doors are closed | Off | Sends a confirmation message on scheduled/manual checks even when every door is closed. |
+| Include a 'Close garage door' link in the alert | Off | Adds a confirmation-page link to close the garage door opener(s) listed as open. Requires OAuth (see below). |
+| Photo or GIF URL for the confirmation page | — | Optional public `https://` image URL shown at the top of the confirmation page when the close link is enabled. |
 | Run check now | — | Runs the current-state check immediately and updates **Last check** on the page. |
 | Enable debug logging | Off | Logs device readings, events, and scheduling. Automatically turns off after 30 minutes. |
 
@@ -71,8 +73,30 @@ Any other notification device (Hubitat mobile app, Pushover, etc.) also works, a
 2. **Confirm the schedule:** click the gear icon (App Status) in the top right of the app page. Under **Scheduled Jobs**, you should see `scheduledCheck` at 9:30 PM (or your chosen time), and under **Event Subscriptions**, you should see `door` (or `contact`) for your selected device.
 3. **Test the duration alert:** temporarily set **Alert after open for (minutes)** to `1`, click **Done**, open the garage door for 1 minute, confirm the email arrives, then set it back to `120` and click **Done**.
 
+## "Close garage door" link
+
+With **Include a 'Close garage door' link in the alert** turned on, alerts for open garage door openers (`capability.garageDoorControl`) end with:
+
+```
+------------------------------
+Close garage door (you'll be asked to confirm):
+https://cloud.hubitat.com/api/<hub id>/apps/<app id>/close?access_token=…&check=…
+```
+
+Opening the link checks each door's live state and shows pre-checked checkboxes for any door still open, plus a **Close selected** button. Doors that were already closed since the alert was sent are listed under **Already closed**. Nothing is closed on `GET` — the `close()` command only runs after you submit the confirmation form (`POST`), so email link scanners can never close your garage door.
+
+- **OAuth setup (required only if you enable the link):**
+  1. In Hubitat, go to **Apps Code** → **Garage Door Alert**.
+  2. Click **OAuth** → **Enable OAuth in App** → **Update**, then click **Save**.
+  3. Reopen the app under **Apps**, turn on **Include a 'Close garage door' link in the alert**, and click **Done**.
+  4. Until OAuth is enabled, the app page displays a warning and alerts are sent without the link.
+- **What it closes:** only garage door openers (`capability.garageDoorControl`, e.g. Konnected) listed as open in that alert and left checked on the confirmation page. Contact-only sensors are never included because they have no `close()` command.
+- **Expiry:** only the link from the most recent alert works. Every new check or duration alert expires older links, including **Run check now**.
+- **Security:** anyone who receives the email can use the link. It can only close the garage door(s) listed in that alert.
+
 ## Troubleshooting
 
 - **No email:** check **Logs** for `Garage Door Alert` lines. If the app logged an alert, test your email device directly from **Devices** → **Device Notification**.
+- **"This link has expired":** a newer check or alert ran after that email was sent. Use the link in the latest alert.
 - **Scheduled check didn't run:** open the app and click **Done** to recreate the schedule. Verify the hub time zone under **Settings** → **Location and Modes**.
 - **Duration alert didn't fire:** confirm **Alert if a door stays open too long** is on and click **Done** so the app subscribes to `door` / `contact` events. Turn on **Enable debug logging** and open/close the door to confirm Hubitat is receiving events from the Konnected device.

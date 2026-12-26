@@ -11,10 +11,12 @@
  *  Works with garage door controllers such as Konnected (capability.garageDoorControl)
  *  as well as regular door/contact sensors (capability.contactSensor).
  *
- *  This app is strictly read-only: it only reads each device's "door" or
- *  "contact" attribute and listens to open/close events. It never sends open
- *  or close commands to your garage doors. The only commands it sends are
- *  deviceNotification() to the notification device(s) you pick.
+ *  By default this app is read-only: it only reads each device's "door" or
+ *  "contact" attribute and listens to open/close events. If you turn on
+ *  "Include a 'Close garage door' link in the alert", alerts for open garage
+ *  door openers also include a link that, after you confirm on the page it
+ *  opens, sends close() to the checked door(s) listed in that alert. Nothing
+ *  else is ever closed.
  */
 
 definition(
@@ -33,6 +35,7 @@ definition(
 @groovy.transform.Field static final String DEFAULT_CRON = "0 30 21 * * ?"   // 9:30 PM daily
 @groovy.transform.Field static final Integer DEFAULT_OPEN_MINUTES = 120       // 2 hours
 @groovy.transform.Field static final Integer DEBUG_LOG_SECONDS = 1800         // 30 minutes
+@groovy.transform.Field static final String DIVIDER = "------------------------------"
 @groovy.transform.Field static final Map DAYS = [
     "SUN": "Sunday", "MON": "Monday", "TUE": "Tuesday", "WED": "Wednesday",
     "THU": "Thursday", "FRI": "Friday", "SAT": "Saturday"
@@ -40,6 +43,16 @@ definition(
 
 preferences {
     page(name: "mainPage")
+}
+
+// Web endpoint behind the "Close garage door" link. It needs OAuth enabled for
+// this app in Apps Code, and every request must carry the app's access token.
+// GET only shows a confirmation page; doors are closed by the POST that page's
+// button sends, so email link scanners can never close your garage door.
+mappings {
+    path("/close") {
+        action: [GET: "closeConfirmPage", POST: "closeDoors"]
+    }
 }
 
 /* ---------------------------------------------------------------------------
@@ -97,6 +110,18 @@ def mainPage() {
             input "notifyWhenAllClosed", "bool",
                 title: "Also notify when all doors are closed (scheduled and manual checks)",
                 defaultValue: false, submitOnChange: true
+            input "includeCloseLink", "bool",
+                title: "Include a 'Close garage door' link in the alert", defaultValue: false,
+                submitOnChange: true
+            if (includeCloseLink) {
+                input "confirmImageUrl", "text",
+                    title: "Photo or GIF URL for the confirmation page (optional, https://)",
+                    required: false
+            }
+            if (includeCloseLink && !ensureAccessToken()) {
+                paragraph "<b>OAuth is not enabled for this app.</b> In Apps Code, open Garage Door Alert, " +
+                    "click OAuth, then Enable OAuth in App, Update and Save. Then come back here and click Done."
+            }
         }
         section("Run now") {
             input "runCheckNow", "button", title: "Run check now"
@@ -132,6 +157,7 @@ def updated() {
 }
 
 def initialize() {
+    if (includeCloseLink) ensureAccessToken()
     if (scheduledCheckEnabled()) {
         String cron = buildCron()
         logDebug "Scheduling daily check with cron '${cron}'"
@@ -219,10 +245,16 @@ private void runCheck() {
     List monitored = allMonitoredDevices()
     Map states = findDoorStates(monitored)
     List openNames = states.open
+    List openDoorIds = states.openDoorIds
     List unknownNames = states.unknown
+    // Each check gets a fresh random id so a "Close garage door" link only
+    // works for the doors listed in the most recent alert.
+    state.lastCheckId = UUID.randomUUID().toString()
+    state.lastOpenDoorIds = openDoorIds
     String timeLabel = formatTime(new Date())
     String message
     String subject
+    String closeLink = ""
 
     if (!monitored) {
         message = "Garage Door Alert: no garage doors or sensors selected."
@@ -237,6 +269,7 @@ private void runCheck() {
         }
         message = sections.join("\n\n")
         subject = scheduledSubject(openNames.size(), unknownNames.size(), timeLabel)
+        closeLink = buildCloseLink(openDoorIds)
     } else {
         int count = monitored.size()
         message = (count == 1) ?
@@ -247,7 +280,7 @@ private void runCheck() {
             "All garage doors closed at ${timeLabel}"
     }
 
-    recordAndMaybeNotify(message, subject, (openNames || unknownNames || notifyWhenAllClosed) as boolean)
+    recordAndMaybeNotify(message, subject, (openNames || unknownNames || notifyWhenAllClosed) as boolean, closeLink)
 }
 
 /* ---------------------------------------------------------------------------
@@ -333,6 +366,7 @@ def durationCheck() {
     Map openSince = openSinceMap()
     Map alertedOpen = alertedOpenMap()
     List dueLines = []
+    List dueDoorIds = []
 
     allMonitoredDevices().each { item ->
         String devId = item.dev.id.toString()
@@ -358,6 +392,7 @@ def durationCheck() {
         if (isDue) {
             long elapsedMins = Math.max(1L, Math.round((nowMs - openedAt) / 60000.0) as long)
             dueLines << "${item.dev.displayName} (open ${formatDurationShort(elapsedMins)})".toString()
+            if (item.isGarageDoor) dueDoorIds << devId
             alertedOpen[devId] = nowMs
         }
     }
@@ -367,6 +402,8 @@ def durationCheck() {
 
     if (dueLines) {
         dueLines.sort()
+        state.lastCheckId = UUID.randomUUID().toString()
+        state.lastOpenDoorIds = dueDoorIds
         String durationLabel = formatDurationLong(mins)
         String timeLabel = formatTime(new Date(nowMs))
         String heading = (dueLines.size() == 1) ?
@@ -376,7 +413,8 @@ def durationCheck() {
         String subject = (dueLines.size() == 1) ?
             "Garage door open for over ${durationLabel}" :
             "${dueLines.size()} garage doors open for over ${durationLabel}"
-        recordAndMaybeNotify(message, subject, true)
+        String closeLink = buildCloseLink(dueDoorIds)
+        recordAndMaybeNotify(message, subject, true, closeLink)
     }
 
     scheduleNextDurationCheck()
@@ -483,16 +521,18 @@ private String readDoorState(dev, boolean isGarageDoor) {
 
 private Map findDoorStates(List monitored) {
     List open = []
+    List openDoorIds = []
     List unknown = []
     monitored.each { item ->
         String st = readDoorState(item.dev, item.isGarageDoor)
         if (st == "open") {
             open << item.dev.displayName
+            if (item.isGarageDoor) openDoorIds << item.dev.id.toString()
         } else if (st != "closed") {
             unknown << item.dev.displayName
         }
     }
-    return [open: open.sort(), unknown: unknown.sort()]
+    return [open: open.sort(), openDoorIds: openDoorIds, unknown: unknown.sort()]
 }
 
 /* ---------------------------------------------------------------------------
@@ -520,14 +560,16 @@ private String renderList(String heading, List items) {
     return ([heading] + items.collect { "- ${it}".toString() }).join("\n")
 }
 
-private void recordAndMaybeNotify(String message, String subject, boolean shouldSend) {
-    log.info "Garage Door Alert: ${message}"
-    state.lastReport = message
+private void recordAndMaybeNotify(String message, String subject, boolean shouldSend, String closeLink = "") {
+    // The link carries the OAuth access token, so it is kept out of the log.
+    log.info "Garage Door Alert${closeLink ? ' (with Close garage door link)' : ''}: ${message}"
+    String fullMessage = message + closeLink
+    state.lastReport = fullMessage
     state.lastSubject = subject
     state.lastRunTime = formatDate(new Date())
 
     if (shouldSend) {
-        sendNotification(useSubject() ? "Subject: ${subject},${message}" : message)
+        sendNotification(useSubject() ? "Subject: ${subject},${fullMessage}" : fullMessage)
     } else {
         logDebug "All doors closed; not sending a notification"
     }
@@ -539,6 +581,190 @@ private void sendNotification(String message) {
         return
     }
     notifyDevices.each { it.deviceNotification(message) }
+}
+
+/* ---------------------------------------------------------------------------
+ * "Close garage door" link
+ * ------------------------------------------------------------------------- */
+
+// Create the app's access token if needed. Returns false if OAuth is not
+// enabled for this app in Apps Code (createAccessToken() throws then).
+private boolean ensureAccessToken() {
+    if (state.accessToken) return true
+    try {
+        state.accessToken = createAccessToken()
+    } catch (e) {
+        log.warn "Could not create an access token; enable OAuth for this app in Apps Code: ${e}"
+        return false
+    }
+    return state.accessToken as boolean
+}
+
+private String buildCloseLink(List openDoorIds) {
+    if (!openDoorIds || !includeCloseLink || !ensureAccessToken()) return ""
+    String label = (openDoorIds.size() == 1) ? "Close garage door" : "Close these garage doors"
+    return "\n\n${DIVIDER}\n${label} (you'll be asked to confirm):\n${closeLinkUrl()}"
+}
+
+// Cloud URL for the confirmation page of the most recent alert.
+private String closeLinkUrl() {
+    return "${getFullApiServerUrl()}/close?access_token=${state.accessToken}&check=${state.lastCheckId}"
+}
+
+// The garage door openers listed as open in the most recent alert, or null if
+// the link is not from the most recent alert (or the link option is off).
+// Contact-only sensors are never included because they have no close() command.
+private List linkDoors() {
+    if (!includeCloseLink || !params?.check || params.check.toString() != state.lastCheckId) return null
+    List ids = state.lastOpenDoorIds ?: []
+    return (garageDoors ?: []).findAll { ids.contains(it.id.toString()) }
+}
+
+// Pull the checked device ids from the POST form. Each checkbox uses a unique
+// name ("dev_<id>") so duplicate form keys are avoided, and we check both
+// params and the raw request body in case Hubitat does not merge form fields
+// into params.
+private Set selectedIdsFromPost() {
+    Set ids = [] as Set
+    (params ?: [:]).each { k, v ->
+        String key = k?.toString()
+        if (key?.startsWith("dev_") && v) {
+            ids << key.substring(4)
+        }
+    }
+    if (!ids) {
+        String body = null
+        try {
+            body = request?.body?.toString()
+        } catch (e) {
+            logDebug "Could not read request.body: ${e}"
+        }
+        if (body) {
+            body.split("&").each { part ->
+                int eq = part.indexOf("=")
+                String key = (eq >= 0) ? part.substring(0, eq) : part
+                String val = (eq >= 0) ? part.substring(eq + 1) : ""
+                if (key.startsWith("dev_") && val) {
+                    ids << key.substring(4)
+                }
+            }
+        }
+    }
+    return ids
+}
+
+// Optional photo or GIF shown at the top of the confirmation page. Only
+// https:// URLs are rendered because the cloud confirmation page is HTTPS
+// and browsers block or upgrade plain http:// mixed content.
+private String confirmImageHtml() {
+    String url = confirmImageUrl?.toString()?.trim()
+    if (!url) return ""
+    if (!url.toLowerCase().startsWith("https://")) return ""
+    return "<img src=\"${escapeHtml(url)}\" alt=\"\" style=\"max-width:100%;max-height:280px;border-radius:10px;display:block;margin:0 0 1em 0\">"
+}
+
+// GET /close: check each door's live state, show pre-checked checkboxes for
+// doors still open, and list any already closed. The form posts back to the
+// same URL (including the token and check id).
+def closeConfirmPage() {
+    List devs = linkDoors()
+    if (devs == null) return renderPage(expiredText())
+    if (!devs) return renderPage("<p>There are no garage doors to close.</p>")
+
+    List stillOpen = []
+    List alreadyClosed = []
+    devs.sort { it.displayName.toString().toLowerCase() }.each { dev ->
+        String st = readDoorState(dev, true)
+        if (st == "closed") {
+            alreadyClosed << dev
+        } else {
+            stillOpen << [dev: dev, unknown: (st == "unknown")]
+        }
+    }
+
+    String img = confirmImageHtml()
+    if (!stillOpen) {
+        return renderPage(img +
+            "<p>All garage doors from this alert are already closed.</p>" +
+            mutedHtmlList(alreadyClosed.collect { it.displayName }))
+    }
+
+    String what = (stillOpen.size() == 1) ? "this door" : "these ${stillOpen.size()} doors"
+    String checkboxes = stillOpen.collect { item ->
+        String id = escapeHtml(item.dev.id.toString())
+        String name = escapeHtml(item.dev.displayName.toString())
+        String note = item.unknown ? " <span style=\"color:#666;font-size:0.9em\">(status unknown)</span>" : ""
+        "<label style=\"display:flex;align-items:center;gap:0.6em;padding:0.45em 0;cursor:pointer;font-size:1.05em\">" +
+            "<input type=\"checkbox\" name=\"dev_${id}\" value=\"1\" checked style=\"width:1.25em;height:1.25em\">" +
+            "<span>${name}${note}</span></label>"
+    }.join("")
+
+    String html = img +
+        "<p>Make sure the doorway is clear, then tap <b>Close selected</b> (${what}):</p>" +
+        // Hubitat's cloud endpoint fails with a 500 on a form POST with an
+        // empty body, so the form always sends a hidden field even if every
+        // checkbox is unchecked.
+        "<form method=\"post\">" +
+        "<input type=\"hidden\" name=\"confirm\" value=\"1\">" +
+        "<div style=\"margin:0.5em 0 1.2em 0\">${checkboxes}</div>" +
+        "<button type=\"submit\" style=\"font-size:1.1em;padding:0.6em 1.2em;border:none;border-radius:8px;background:#1f6feb;color:#fff;cursor:pointer\">Close selected</button>" +
+        "</form>"
+
+    if (alreadyClosed) {
+        html += "<p style=\"color:#666;margin-top:1.5em\">Already closed:</p>" +
+            mutedHtmlList(alreadyClosed.collect { it.displayName })
+    }
+    return renderPage(html)
+}
+
+// POST /close: send close() only to the checked garage doors from the alert.
+def closeDoors() {
+    List devs = linkDoors()
+    if (devs == null) return renderPage(expiredText())
+    Set selected = selectedIdsFromPost()
+    List chosen = devs.findAll { selected.contains(it.id.toString()) }
+    if (!chosen) {
+        return renderPage("<p>No doors were selected. Nothing was closed.</p>" +
+            "<p><a href=\"\">Go back</a></p>")
+    }
+    List done = []
+    List failed = []
+    chosen.each { dev ->
+        try {
+            dev.close()
+            done << dev.displayName
+        } catch (e) {
+            log.warn "Could not close ${dev.displayName}: ${e}"
+            failed << dev.displayName
+        }
+    }
+    List leftOpen = devs.findAll { !selected.contains(it.id.toString()) && readDoorState(it, true) != "closed" }
+        .collect { it.displayName }
+    log.info "Garage Door Alert: sent close command from link: ${done.join(', ')}"
+    String html = done ? "<p>Sent the close command to:</p>" + htmlList(done) : "<p>There is nothing to close.</p>"
+    if (failed) html += "<p>Could not close:</p>" + htmlList(failed)
+    if (leftOpen) html += "<p style=\"color:#666\">Left open:</p>" + mutedHtmlList(leftOpen)
+    return renderPage(html)
+}
+
+private String expiredText() {
+    return "<p>This link has expired. Only the link in the most recent alert works.</p>"
+}
+
+private String htmlList(List names) {
+    return "<ul>" + names.sort().collect { "<li>${escapeHtml(it.toString())}</li>" }.join("") + "</ul>"
+}
+
+private String mutedHtmlList(List names) {
+    return "<ul style=\"color:#666\">" + names.sort().collect { "<li>${escapeHtml(it.toString())}</li>" }.join("") + "</ul>"
+}
+
+private def renderPage(String body) {
+    String html = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+        "<title>Garage Door Alert</title></head>" +
+        "<body style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:480px;margin:1.5em auto;padding:0 1em;line-height:1.4\">" +
+        "<h2>Garage Door Alert</h2>${body}</body></html>"
+    return render(contentType: "text/html", data: html, status: 200)
 }
 
 /* ---------------------------------------------------------------------------
