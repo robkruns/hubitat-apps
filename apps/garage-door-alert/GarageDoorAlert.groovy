@@ -36,6 +36,8 @@ definition(
 @groovy.transform.Field static final Integer DEFAULT_OPEN_MINUTES = 120       // 2 hours
 @groovy.transform.Field static final Integer DEBUG_LOG_SECONDS = 1800         // 30 minutes
 @groovy.transform.Field static final String DIVIDER = "------------------------------"
+@groovy.transform.Field static final String DEFAULT_CONFIRM_IMAGE_URL =
+    "https://raw.githubusercontent.com/robkruns/hubitat-apps/main/apps/garage-door-alert/garage-door-open.gif"
 @groovy.transform.Field static final Map DAYS = [
     "SUN": "Sunday", "MON": "Monday", "TUE": "Tuesday", "WED": "Wednesday",
     "THU": "Thursday", "FRI": "Friday", "SAT": "Saturday"
@@ -116,6 +118,7 @@ def mainPage() {
             if (includeCloseLink) {
                 input "confirmImageUrl", "text",
                     title: "Photo or GIF URL for the confirmation page (optional, https://)",
+                    defaultValue: DEFAULT_CONFIRM_IMAGE_URL,
                     required: false
             }
             if (includeCloseLink && !ensureAccessToken()) {

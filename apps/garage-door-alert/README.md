@@ -63,7 +63,7 @@ Any other notification device (Hubitat mobile app, Pushover, etc.) also works, a
 | Put the result in the email subject | On | Starts the message with `Subject: …,`, which Hubitat's built-in Email Notification driver uses as the email subject. Turn off if another notifier displays `Subject:` in the body. |
 | Also notify when all doors are closed | Off | Sends a confirmation message on scheduled/manual checks even when every door is closed. |
 | Include a 'Close garage door' link in the alert | Off | Adds a confirmation-page link to close the garage door opener(s) listed as open. Requires OAuth (see below). |
-| Photo or GIF URL for the confirmation page | — | Optional public `https://` image URL shown at the top of the confirmation page when the close link is enabled. |
+| Photo or GIF URL for the confirmation page | Bundled `garage-door-open.gif` | Pre-filled with the bundled `garage-door-open.gif`; replace with any public `https://` image URL or clear to hide. |
 | Run check now | — | Runs the current-state check immediately and updates **Last check** on the page. |
 | Enable debug logging | Off | Logs device readings, events, and scheduling. Automatically turns off after 30 minutes. |
 
@@ -90,6 +90,7 @@ Opening the link checks each door's live state and shows pre-checked checkboxes 
   2. Click **OAuth** → **Enable OAuth in App** → **Update**, then click **Save**.
   3. Reopen the app under **Apps**, turn on **Include a 'Close garage door' link in the alert**, and click **Done**.
   4. Until OAuth is enabled, the app page displays a warning and alerts are sent without the link.
+- **Optional photo or GIF:** pre-filled with the bundled `garage-door-open.gif` (served from GitHub once merged to `main`). You can swap it for any public `https://` image or GIF URL in **Photo or GIF URL for the confirmation page**, or clear the field to hide it, then click **Done**. Because the link opens through `cloud.hubitat.com`, the URL must be reachable from your phone or browser (not a local-only LAN address if you open it away from home).
 - **What it closes:** only garage door openers (`capability.garageDoorControl`, e.g. Konnected) listed as open in that alert and left checked on the confirmation page. Contact-only sensors are never included because they have no `close()` command.
 - **Expiry:** only the link from the most recent alert works. Every new check or duration alert expires older links, including **Run check now**.
 - **Security:** anyone who receives the email can use the link. It can only close the garage door(s) listed in that alert.
