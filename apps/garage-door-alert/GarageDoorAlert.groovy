@@ -694,8 +694,9 @@ def closeConfirmPage() {
         String id = escapeHtml(item.dev.id.toString())
         String name = escapeHtml(item.dev.displayName.toString())
         String note = item.unknown ? " <span style=\"color:#666;font-size:0.9em\">(status unknown)</span>" : ""
+        String checkedAttr = item.unknown ? "" : " checked"
         "<label style=\"display:flex;align-items:center;gap:0.6em;padding:0.45em 0;cursor:pointer;font-size:1.05em\">" +
-            "<input type=\"checkbox\" name=\"dev_${id}\" value=\"1\" checked style=\"width:1.25em;height:1.25em\">" +
+            "<input type=\"checkbox\" name=\"dev_${id}\" value=\"1\"${checkedAttr} style=\"width:1.25em;height:1.25em\">" +
             "<span>${name}${note}</span></label>"
     }.join("")
 
